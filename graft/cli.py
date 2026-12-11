@@ -5,7 +5,7 @@ import hashlib
 from pathlib import Path
 from zipfile import BadZipFile
 
-from .readout import ASSETS, DEFAULT_SOURCES, DEFAULT_TEMPLATE, compile_panel, predict
+from .readout import ASSETS, CORRECTION_SETTINGS, DEFAULT_SOURCES, DEFAULT_TEMPLATE, compile_panel, predict
 
 
 def positive_int(value):
@@ -44,6 +44,8 @@ def main(argv=None):
     build = commands.add_parser("compile", help="Fit a genetic correction panel from a source set and a drug template.")
     build.add_argument("--template", type=Path, default=DEFAULT_TEMPLATE)
     build.add_argument("--queries", type=Path, required=True, help="CSV containing a unique drug ID in each drug row.")
+    build.add_argument("--target-context", choices=CORRECTION_SETTINGS, default="external",
+                       help="Genetic correction calibration for LINCS benchmarks or external targets (default: external).")
     infer = commands.add_parser("predict", help="Apply a compiled panel to measured target genetic responses.")
     infer.add_argument("--model", type=Path, required=True, help="Compiled panel NPZ.")
     for command in (build, infer):

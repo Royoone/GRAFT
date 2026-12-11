@@ -11,9 +11,9 @@ import numpy as np
 
 SOURCE_CELLS = ("A375", "A549", "HT29", "MCF7", "PC3")
 ALPHA = 0.25
-GAIN = 0.5
 PLS_COMPONENTS = 2
-RIDGE_FACTOR = 1.5
+CORRECTION_SETTINGS = {"external": (0.5, 1.5), "lincs": (1.0, 1.25)}
+GAIN, RIDGE_FACTOR = CORRECTION_SETTINGS["external"]
 ASSETS = Path(__file__).resolve().parent.parent / "assets"
 DEFAULT_SOURCES = ASSETS / "sources"
 DEFAULT_TEMPLATE = ASSETS / "catalogue_template.npz"
@@ -127,7 +127,7 @@ def normalize(raw):
     return (raw / np.maximum(rms, 1e-12)).astype(np.float32)
 
 
-def fit_weights(genetics, chemicals):
+def fit_weights(genetics, chemicals, *, gain=GAIN, ridge_factor=RIDGE_FACTOR):
     if not np.isfinite(genetics).all() or not np.isfinite(chemicals).all():
         raise ValueError("Nonfinite source values on the selected panel.")
     xs = normalize(genetics)
@@ -143,8 +143,8 @@ def fit_weights(genetics, chemicals):
     pls = pls_weights(gram, rhs).T
     mean_shift = xs.mean(axis=1) - reference.mean(axis=0)
     energy = np.sum(mean_shift.astype(np.float64)**2)
-    slope = (np.einsum("sg,sdg->d", mean_shift, yc) / max(RIDGE_FACTOR * energy, 1e-10)).astype(np.float32)
-    weights = GAIN * (ALPHA * pls + (1 - ALPHA) * slope[:, None] / k)
+    slope = (np.einsum("sg,sdg->d", mean_shift, yc) / max(ridge_factor * energy, 1e-10)).astype(np.float32)
+    weights = gain * (ALPHA * pls + (1 - ALPHA) * slope[:, None] / k)
     return weights, reference
 
 
@@ -180,6 +180,7 @@ def source_files(directory, cells=None):
 
 
 def compile_panel(args):
+    gain, ridge_factor = CORRECTION_SETTINGS[args.target_context]
     ids, genes, _, mask = target_panel(args.target)
     with args.queries.open(newline="", encoding="utf-8-sig") as f:
         reader = csv.DictReader(f)
@@ -214,28 +215,34 @@ def compile_panel(args):
                 chemicals = np.stack([
                     sources[i].chemicals[positions(sources[i].drugs, names[ix])][:, mask] for i in members
                 ])
-                weights[ix], reference = fit_weights(genetics, chemicals)
+                weights[ix], reference = fit_weights(genetics, chemicals, gain=gain, ridge_factor=ridge_factor)
                 intercept[np.ix_(ix, mask)] -= weights[ix] @ reference
     save(args.output, names=names, genes=genes, donors=donors, mask=mask,
-         intercept=intercept, weights=weights, gain=GAIN, alpha=ALPHA,
-         pls_components=PLS_COMPONENTS, ridge_factor=RIDGE_FACTOR)
+         intercept=intercept, weights=weights, gain=gain, alpha=ALPHA,
+         pls_components=PLS_COMPONENTS, ridge_factor=ridge_factor)
     print(f"Compiled {len(names)} drugs and {len(donors)} shared genetic perturbations: {args.output}")
 
 
 def validate_settings(model):
-    mandatory = {"alpha": ALPHA, "gain": GAIN}
-    optional = {"pls_components": PLS_COMPONENTS, "ridge_factor": RIDGE_FACTOR}
-    for key, expected in {**mandatory, **optional}.items():
-        if key in optional and key not in model:
-            continue  # The original compiled panel stores only alpha and gain.
-        if key not in model or model[key].shape != () or model[key].item() != expected:
+    alpha = model["alpha"]
+    components = model.get("pls_components", np.asarray(PLS_COMPONENTS))
+    for key, value, expected in (("alpha", alpha, ALPHA), ("pls_components", components, PLS_COMPONENTS)):
+        if value.shape != () or value.item() != expected:
             raise ValueError(f"GRAFT requires {key}={expected}.")
+    gain = model["gain"]
+    ridge_factor = model.get("ridge_factor", np.asarray(RIDGE_FACTOR))
+    if gain.shape != () or ridge_factor.shape != ():
+        raise ValueError("The calibration values must be scalars.")
+    settings = (gain.item(), ridge_factor.item())
+    if settings not in CORRECTION_SETTINGS.values():
+        raise ValueError("The compiled panel does not match a supported target context.")
+    return settings
 
 
 def predict(args):
     ids, genes, raw, mask = target_panel(args.target)
     with np.load(args.model, allow_pickle=False) as model:
-        validate_settings(model)
+        gain, ridge_factor = validate_settings(model)
         same_genes(genes, model["genes"].astype(str), args.model.name)
         if not np.array_equal(mask, read_mask(model["mask"], genes, "compiled mask")):
             raise ValueError("Readout mask differs from the compiled model.")
@@ -257,5 +264,6 @@ def predict(args):
             rms = np.sqrt(np.mean(np.square(panel, dtype=np.float64)))
             normalized = (panel / max(rms, 1e-12)).astype(np.float32)
             values[:, mask] += weights @ normalized
-    save(args.output, names=names, genes=genes, prediction=values, gain=GAIN, alpha=ALPHA)
+    save(args.output, names=names, genes=genes, prediction=values, gain=gain, alpha=ALPHA,
+         ridge_factor=ridge_factor, pls_components=PLS_COMPONENTS)
     print(f"Predicted {len(names)} drugs × {len(genes)} genes: {args.output}")

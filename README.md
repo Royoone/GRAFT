@@ -4,7 +4,7 @@ GRAFT (Genetic Response-guided Adaptive Forecasting of drug-induced Transcriptom
 
 ## Install
 
-Prediction runs on a CPU with Python 3.10+ and NumPy. Retraining or rebuilding the shared template also requires PyTorch. The [v2.0.0 release](https://github.com/Royoone/GRAFT/releases/tag/v2.0.0) contains a 363 MiB archive with the checkpoints, template and prepared source inputs.
+Prediction runs on a CPU with Python 3.10+ and NumPy. Retraining or rebuilding the shared template also requires PyTorch. The [model assets](https://github.com/Royoone/GRAFT/releases/tag/v2.0.0) are distributed as a 363 MiB archive with the checkpoints, template and prepared source inputs.
 
 ```bash
 git clone https://github.com/Royoone/GRAFT.git
@@ -28,6 +28,15 @@ python -m graft compile --target outputs/demo/target.npz \
 python -m graft predict --model outputs/demo/panel.npz \
   --target outputs/demo/target.npz --output outputs/demo/prediction.npz
 ```
+
+Choose the target context when you run `compile`. Use `--target-context lincs` for the LINCS benchmark and `--target-context external` for a new context outside that benchmark. The default is `external`. For a LINCS holdout, pass the source set and template for that fold.
+
+| Target context | Correction gain | Mean-slope denominator | PLS components | PLS weight |
+| --- | ---: | ---: | ---: | ---: |
+| `lincs` | 1.0 | 1.25 | 2 | 0.25 |
+| `external` | 0.5 | 1.5 | 2 | 0.25 |
+
+Both settings combine a drug-specific PLS term and a mean-slope term fitted on source assays. The gain scales the combined genetic correction, and the denominator scales the mean-slope term. The selected values are stored in the compiled panel and carried through to the prediction output.
 
 For your own target, supply context-level signed responses relative to the corresponding control, with one row per measured genetic perturbation. The query CSV starts with `drug`, followed by one unique BRD record ID per row, for example `BRD-A00077618`. Valid IDs for the bundled template are listed in the [drug catalog](assets/drug_records.csv).
 
@@ -101,7 +110,7 @@ Measured on an Apple M3 Max with 36 GB RAM, Python 3.12.7 and NumPy 2.5.5. Templ
 
 Allow about 0.75 GiB for the archive and extracted assets together, plus the Python environment. Full-catalogue CPU compilation in this example peaked at 484 MiB of process memory. Setup times were measured in a fresh environment and depend on the network. The prediction installation time includes its PyPI dependency downloads. Compilation time and memory depend on the target panel and query set.
 
-In the archived manuscript run on an NVIDIA RTX 4080 SUPER with PyTorch 2.5.1+cu124, the 200 + 480 training steps took 43.03 s, 42.53 s and 41.57 s for seeds 52, 229 and 564. These are training-loop times with prepared source data. Source preparation, model initialization, checkpoint writing and template construction are outside this timing.
+For the manuscript benchmark on an NVIDIA RTX 4080 SUPER with PyTorch 2.5.1+cu124, the 200 + 480 training steps took 43.03 s, 42.53 s and 41.57 s for seeds 52, 229 and 564. These are training-loop times with prepared source data. Source preparation, model initialization, checkpoint writing and template construction are outside this timing.
 
 ## Source data
 
